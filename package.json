@@ -1,0 +1,50 @@
+{
+  "name": "@qedfy/guard",
+  "version": "0.1.0",
+  "description": "Pre-sign guard for AI-agent wallets: a USDC outflow on Base gets a signed QEDFY ALLOW before it is signed or sent (x402, 0.25 USDC from a separate fee-payer wallet). EIP-1193 / viem custom transport. Fail-closed.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "qedfy",
+    "x402",
+    "viem",
+    "eip-1193",
+    "ai-agents",
+    "treasury",
+    "safe",
+    "usdc",
+    "base",
+    "guard"
+  ],
+  "homepage": "https://qedfy.com/pay.html",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qedfy/qedfy-guard.git"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json','{\\\"type\\\":\\\"commonjs\\\"}')\"",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@qedfy/verify": "github:qedfy/qedfy-verify"
+  }
+}
