@@ -4,7 +4,7 @@
  * (0.25 USDC from a separate fee-payer wallet), a verified M4CALL01 receipt, and only then the original request.
  * On BLOCK the transaction never reaches the signer. Fail-closed: errors block.
  */
-import { verifyReceipt, canonical, QEDFY_NODE_URL, QEDFY_NODE_KEYS } from "@qedfy/verify";
+import { verifyReceipt, canonical, encodeEnvelope, QEDFY_NODE_URL, QEDFY_NODE_KEYS } from "@qedfy/verify";
 export const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const QEDFY_SAFE = "0x06ff39b10ac09d48f391aadec277b6e093676826";
 export const DEFAULT_MAX_PRICE_ATOMS = 250000;
@@ -143,6 +143,8 @@ export function createQedfyTransport(opts) {
             if (opts.chain !== false)
                 prev = r.receiptSha256;
             const d = { decision: r.verdict === "ALLOW" ? "EXECUTE" : "DO_NOT_EXECUTE", reason: "QEDFY " + r.verdict, verdict: r.verdict, receipt: { hex: r.receiptHex, sha256: r.receiptSha256, tx: r.tx }, result: r.result, ...base };
+            if (r.verdict !== "ALLOW")
+                d.recovery = { maxSafePayoutAtoms: base.maxSafePayoutAtoms, note: "largest payout that keeps the floor; client-computed, no auto-splitting — re-check with this amount for a signed ALLOW" };
             decide(d);
             return opts.provider.request(args);
         },
@@ -150,3 +152,139 @@ export function createQedfyTransport(opts) {
 }
 /** Same guard for a wallet object with `.request` (alias kept for the docs: withQedfyGuard(wallet, options)). */
 export const withQedfyGuard = (provider, o) => createQedfyTransport({ ...o, provider });
+// --- $0 preflight: refuse locally, for free, what the node would refuse (public input rules; no internal algorithms) ---
+const UNITS = new Set(["USDC_micro", "token_budget", "tool_call_quota"]);
+const LIM = { V: 100, E: 9900, scenarios: 32, path: 100, ops: 512 };
+const isInt = (x, lo = 0, hi = Number.MAX_SAFE_INTEGER) => typeof x === "number" && Number.isSafeInteger(x) && x >= lo && x <= hi;
+const isId = (x) => typeof x === "string" && x.length > 0 && x.length <= 64 && /^[A-Za-z0-9_-]+$/.test(x) && x !== "SRC" && x !== "SNK";
+const keysEq = (o, ks) => { const a = Object.keys(o).sort(), b = [...ks].sort(); return a.length === b.length && a.every((k, i) => k === b[i]); };
+/** Throw if the node would refuse this graph (public input rules, V<=100/E<=9900/scenarios<=32/path<=100/ops<=512). Free, offline. */
+export function validateGraph(kind, g) {
+    const need = (ok, m) => { if (!ok)
+        throw new Error("QEDFY preflight: " + m); };
+    need(kind === "time_reserve_netting" || kind === "backing_roots" || kind === "ledger_conservation", "unknown kind: " + kind);
+    need(g && typeof g === "object" && UNITS.has(g.unit), "graph.unit must be USDC_micro | token_budget | tool_call_quota");
+    if (kind === "time_reserve_netting") {
+        need(keysEq(g, ["unit", "reserve", "floor", "scenarios"]), "time_reserve_netting keys: unit, reserve, floor, scenarios");
+        need(isInt(g.reserve) && isInt(g.floor), "reserve and floor: integers >= 0");
+        need(Array.isArray(g.scenarios) && g.scenarios.length >= 1 && g.scenarios.length <= LIM.scenarios, "scenarios: 1..32 paths");
+        for (const p of g.scenarios)
+            need(Array.isArray(p) && p.length <= LIM.path && p.every((v) => isInt(v, -Number.MAX_SAFE_INTEGER)), "each path: at most 100 integers");
+    }
+    else if (kind === "backing_roots") {
+        need(keysEq(g, ["unit", "nodes", "roots", "demands", "edges"]), "backing_roots keys: unit, nodes, roots, demands, edges");
+        const n = g.nodes, r = g.roots, d = g.demands, e = g.edges;
+        need(Array.isArray(n) && n.length >= 1 && n.length <= LIM.V && n.every(isId) && new Set(n).size === n.length, "nodes: 1..100 unique ids [A-Za-z0-9_-]");
+        need(r && d && typeof r === "object" && typeof d === "object" && Object.keys(r).length > 0 && Object.keys(d).length > 0, "roots and demands: non-empty objects");
+        const rk = Object.keys(r), dk = Object.keys(d), ns = new Set(n);
+        need(!rk.some((k) => dk.includes(k)), "roots and demands: disjoint");
+        need([...rk, ...dk].every((k) => ns.has(k)) && [...Object.values(r), ...Object.values(d)].every((v) => isInt(v)), "roots/demands: known node ids with integer amounts");
+        need(Array.isArray(e) && e.length <= LIM.E, "edges: at most 9900");
+        const seen = new Set();
+        for (const it of e) {
+            need(Array.isArray(it) && it.length === 3, "edge: [from, to, capacity]");
+            const [a, b, c] = it;
+            need(isId(a) && isId(b) && ns.has(a) && ns.has(b) && a !== b && isInt(c) && !seen.has(a + "\u0000" + b), "edge " + JSON.stringify(it) + ": known distinct nodes, integer capacity, no duplicate");
+            seen.add(a + "\u0000" + b);
+        }
+    }
+    else {
+        need(keysEq(g, ["unit", "total", "ops"]) && isInt(g.total) && Array.isArray(g.ops) && g.ops.length <= LIM.ops, "ledger_conservation keys: unit, total, ops (at most 512)");
+        for (const o of g.ops) {
+            need(o && typeof o === "object" && ["reserve", "settle", "expire", "cancel", "advance"].includes(o.op), "op: reserve | settle | expire | cancel | advance");
+            const keys = o.op === "advance" ? ["op", "now"] : o.op === "reserve" ? ["op", "id", "amount", "expiry"] : ["op", "id"];
+            need(keysEq(o, keys), "op " + o.op + " keys: " + keys.join(", "));
+            if (o.op === "advance")
+                need(isInt(o.now), "advance.now: integer");
+            else
+                need(isId(o.id), "op id: [A-Za-z0-9_-], 1..64");
+            if (o.op === "reserve")
+                need(isInt(o.amount, 1) && isInt(o.expiry, 1), "reserve: amount >= 1, expiry >= 1");
+        }
+    }
+}
+/** A directed loop in a backing graph (an asset that ends up backing itself), or null. Free, offline. */
+export function backingLoop(edges) {
+    const adj = new Map();
+    for (const [a, b] of edges)
+        adj.set(a, [...(adj.get(a) || []), b]);
+    const state = new Map(), stack = [];
+    const walk = (u) => {
+        state.set(u, 1);
+        stack.push(u);
+        for (const v of adj.get(u) || []) {
+            if (state.get(v) === 1)
+                return [...stack.slice(stack.indexOf(v)), v];
+            if (!state.get(v)) {
+                const c = walk(v);
+                if (c)
+                    return c;
+            }
+        }
+        state.set(u, 2);
+        stack.pop();
+        return null;
+    };
+    for (const u of adj.keys())
+        if (!state.get(u)) {
+            const c = walk(u);
+            if (c)
+                return c;
+        }
+    return null;
+}
+/** $0 preflight: validateGraph + (for backing_roots) a loop check, before any network call or EIP-3009 authorization. */
+export function preflight(kind, graph) {
+    try {
+        validateGraph(kind, graph);
+    }
+    catch (e) {
+        return { ok: false, reason: e.message };
+    }
+    if (kind === "backing_roots") {
+        const loop = backingLoop(graph.edges);
+        if (loop)
+            return { ok: false, reason: "LOOP_DETECTED: " + loop.join(" -> "), loop };
+    }
+    return { ok: true };
+}
+const _budget = new WeakMap();
+/**
+ * fetchWithQedfy428: a drop-in fetch that auto-passes an HTTP 428 "QEDFY receipt required" gate.
+ * On 428 it reads X-QEDFY-Challenge, pays for EXACTLY challenge.canonical_request (one 0.25 USDC x402 call from the
+ * fee-payer), verifies the M4CALL01 offline, and replays the original request with X-QEDFY-Receipt. On BLOCK it throws
+ * QedfyBlockedError and never replays. Fail-closed.
+ */
+export async function fetchWithQedfy428(input, init, opts) {
+    const f = opts.fetch ?? fetch;
+    const first = await f(input, init);
+    if (first.status !== 428)
+        return first;
+    const chJson = first.headers.get("x-qedfy-challenge");
+    if (!chJson)
+        throw new Error("HTTP 428 without X-QEDFY-Challenge header; cannot auto-pay");
+    let ch;
+    try {
+        ch = JSON.parse(chJson);
+    }
+    catch {
+        throw new Error("X-QEDFY-Challenge is not JSON");
+    }
+    const body = ch.canonical_request;
+    if (typeof body !== "string")
+        throw new Error("challenge has no canonical_request; nothing safe to pay for");
+    const max = opts.maxPaidCalls ?? 4, used = (_budget.get(opts) ?? 0) + 1;
+    if (used > max)
+        throw new Error("paid-check budget reached (" + max + ")");
+    _budget.set(opts, used);
+    const nodeBase = (opts.nodeUrl ?? String(ch.node_url || "")).replace(/\/v1\/call$/, "");
+    const paid = await qedfyPaidCall(body, { feePayer: opts.feePayer, maxPriceAtoms: opts.maxPriceAtoms, nodeUrl: nodeBase || undefined, trustedKeys: opts.trustedKeys, fetch: opts.fetch, waitSec: opts.waitSec });
+    opts.onReceipt?.(paid);
+    const required = (ch.required_verdict ?? "ALLOW");
+    if (paid.verdict !== required)
+        throw new QedfyBlockedError({ decision: "DO_NOT_EXECUTE", reason: "QEDFY " + paid.verdict + " (need " + required + ")", verdict: paid.verdict, receipt: { hex: paid.receiptHex, sha256: paid.receiptSha256, tx: paid.tx }, result: paid.result });
+    const env = encodeEnvelope({ receipt_hex: paid.receiptHex, request: body, result: paid.result, ...(opts.chain ? { chain: opts.chain } : {}) });
+    const headers = new Headers(init?.headers ?? undefined);
+    headers.set(opts.receiptHeader ?? "X-QEDFY-Receipt", env);
+    return f(input, { ...init, headers });
+}

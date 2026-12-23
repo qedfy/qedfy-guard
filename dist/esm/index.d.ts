@@ -4,7 +4,7 @@
  * (0.25 USDC from a separate fee-payer wallet), a verified M4CALL01 receipt, and only then the original request.
  * On BLOCK the transaction never reaches the signer. Fail-closed: errors block.
  */
-import { type Verdict } from "@qedfy/verify";
+import { type Verdict, type ReceiptInput } from "@qedfy/verify";
 export declare const USDC_BASE: string;
 export declare const QEDFY_SAFE: string;
 export declare const DEFAULT_MAX_PRICE_ATOMS: number;
@@ -62,6 +62,11 @@ export interface GuardDecision {
     };
     maxSafePayoutAtoms?: string;
     result?: unknown;
+    /** Minimal Repair: present on BLOCK. The largest payout that would keep the floor — client-computed, NO auto-splitting. */
+    recovery?: {
+        maxSafePayoutAtoms: string;
+        note: string;
+    };
 }
 export declare class QedfyBlockedError extends Error {
     decision: GuardDecision;
@@ -101,3 +106,36 @@ export declare function qedfyPaidCall(body: string, o: {
 export declare function createQedfyTransport(opts: GuardOptions): Eip1193;
 /** Same guard for a wallet object with `.request` (alias kept for the docs: withQedfyGuard(wallet, options)). */
 export declare const withQedfyGuard: (provider: Eip1193, o: Omit<GuardOptions, "provider">) => Eip1193;
+/** Throw if the node would refuse this graph (public input rules, V<=100/E<=9900/scenarios<=32/path<=100/ops<=512). Free, offline. */
+export declare function validateGraph(kind: string, g: any): void;
+/** A directed loop in a backing graph (an asset that ends up backing itself), or null. Free, offline. */
+export declare function backingLoop(edges: Array<[string, string, number]>): string[] | null;
+/** $0 preflight: validateGraph + (for backing_roots) a loop check, before any network call or EIP-3009 authorization. */
+export declare function preflight(kind: string, graph: any): {
+    ok: boolean;
+    reason?: string;
+    loop?: string[];
+};
+/** Options for the client-side 428 auto-pass. */
+export interface Fetch428Options {
+    feePayer: FeePayer;
+    maxPriceAtoms?: number;
+    /** Hard cap on paid checks sharing this options object (budget). Default 4. */
+    maxPaidCalls?: number;
+    /** Override the node base URL; otherwise taken from the challenge's node_url. Payment only settles if the node asks to be paid at QEDFY_SAFE. */
+    nodeUrl?: string;
+    /** Keys the receipt must be signed by. Default: QEDFY_NODE_KEYS. The challenge's own trusted_keys are NOT trusted automatically. */
+    trustedKeys?: readonly string[];
+    fetch?: typeof fetch;
+    waitSec?: number;
+    receiptHeader?: string;
+    chain?: ReceiptInput[];
+    onReceipt?: (r: PaidCallResult) => void;
+}
+/**
+ * fetchWithQedfy428: a drop-in fetch that auto-passes an HTTP 428 "QEDFY receipt required" gate.
+ * On 428 it reads X-QEDFY-Challenge, pays for EXACTLY challenge.canonical_request (one 0.25 USDC x402 call from the
+ * fee-payer), verifies the M4CALL01 offline, and replays the original request with X-QEDFY-Receipt. On BLOCK it throws
+ * QedfyBlockedError and never replays. Fail-closed.
+ */
+export declare function fetchWithQedfy428(input: string | URL | Request, init: RequestInit | undefined, opts: Fetch428Options): Promise<Response>;

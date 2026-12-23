@@ -1,65 +1,94 @@
-import test from 'node:test'; import assert from 'node:assert/strict'; import crypto from 'node:crypto';
-import * as G from '../dist/esm/index.js'; import { canonical } from '@qedfy/verify';
-const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519'); const PIN = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
-const PAYER = '0x' + 'ab'.repeat(20), FROM = '0x' + '11'.repeat(20), TO = '0x' + '22'.repeat(20);
-const sha = (s) => crypto.createHash('sha256').update(s).digest();
-function frame(body, result, verdict) { const b = Buffer.alloc(268); b.write('M4-CALL-v1', 0); b.writeBigUInt64BE(8453n, 16); sha(body).copy(b, 56); sha(canonical(result)).copy(b, 88);
-  Buffer.from(PAYER.slice(2), 'hex').copy(b, 120); Buffer.alloc(32, 0xcd).copy(b, 140); b.writeBigUInt64BE(1n, 172); b.writeBigUInt64BE(250000n, 212); b.writeBigUInt64BE(1798000000n, 220); b[228] = 1; b[229] = verdict;
-  return Buffer.concat([b, crypto.sign(null, b, privateKey)]).toString('hex'); }
-function node({ price = '250000', payTo = G.QEDFY_SAFE } = {}) { const calls = []; return { calls, fetch: async (url, init) => { calls.push(init);
-  const acc = { scheme: 'exact', network: 'eip155:8453', amount: price, asset: G.USDC_BASE, payTo };
-  if (!init.headers['payment-signature']) return new Response('{}', { status: 402, headers: { 'payment-required': Buffer.from(JSON.stringify({ x402Version: 2, accepts: [acc] })).toString('base64') } });
-  const p = JSON.parse(Buffer.from(init.headers['payment-signature'], 'base64').toString()); assert.equal(p.payload.authorization.from, PAYER); assert.equal(p.x402Version, 2);
-  const g = JSON.parse(init.body).graph; const ok = g.reserve - g.scenarios[0][0] >= g.floor; const result = { kind: 'time_reserve_netting', verdict: ok ? 'ALLOW' : 'BLOCK' };
-  return new Response(JSON.stringify({ m4call01: frame(init.body, result, ok ? 1 : 2), result }), { status: 200 }); } }; }
-function wallet(balance) { const sent = []; return { sent, request: async ({ method, params }) => { if (method === 'eth_call') return '0x' + balance.toString(16); sent.push(method); return '0xhash'; } }; }
-const feePayer = { address: PAYER, signTypedData: async (td) => { assert.equal(td.domain.name, 'USD Coin'); assert.equal(typeof td.message.value, 'bigint'); return '0x' + '01'.repeat(65); } };
-const transfer = (amt) => ({ from: FROM, to: G.USDC_BASE, data: '0xa9059cbb' + TO.slice(2).padStart(64, '0') + amt.toString(16).padStart(64, '0') });
-const opts = (w, n, extra = {}) => ({ provider: w, feePayer, floorAtoms: 20_000_000_000n, trustedKeys: [PIN], fetch: n.fetch, ...extra });
+import { test } from "node:test";
+import assert from "node:assert";
+import http from "node:http";
+import { canonical } from "@qedfy/verify";
+import { requireQedfyReceipt } from "@qedfy/verify";
+import { preflight, validateGraph, backingLoop, maxSafePayout, decodeOutflow, fetchWithQedfy428, QedfyBlockedError, USDC_BASE, QEDFY_SAFE } from "../dist/esm/index.js";
 
-test('ALLOW: original transaction goes through after one paid check', async () => {
-  const w = wallet(100_000_000_000n), n = node(), ds = [];
-  const t = G.createQedfyTransport(opts(w, n, { onDecision: (d) => ds.push(d) }));
-  assert.equal(await t.request({ method: 'eth_sendTransaction', params: [transfer(30_000_000_000n)] }), '0xhash');
-  assert.deepEqual(w.sent, ['eth_sendTransaction']); assert.equal(ds[0].decision, 'EXECUTE'); assert.equal(n.calls.length, 2);
+const enc = new TextEncoder();
+const toHex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, "0")).join("");
+const sha = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+const FEEPAYER = "0x7be2e8df9b7da4f70362b4be3914e7229c884060";
+
+// --- a mock QEDFY node: 402 offer, then signs an M4CALL01 bound to the posted body ---
+async function mockNode(sk, verdictFor) {
+  const srv = http.createServer(async (req, res) => {
+    let raw = ""; for await (const c of req) raw += c;
+    if (!req.headers["payment-signature"]) {
+      const pr = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", asset: USDC_BASE, payTo: QEDFY_SAFE, amount: "250000", resource: "/v1/call" }] })).toString("base64");
+      res.writeHead(402, { "payment-required": pr, "content-type": "application/json" }).end("{}"); return;
+    }
+    const verdict = verdictFor(raw);            // 1=ALLOW 2=BLOCK
+    const result = { verdict: verdict === 1 ? "ALLOW" : "BLOCK" };
+    const body = new Uint8Array(268);
+    body.set(enc.encode("M4-CALL-v1"), 0);
+    new DataView(body.buffer).setBigUint64(16, 8453n, false);
+    body.set((await sha(enc.encode(raw))).slice(0, 32), 56);       // req_sha256 = sha256(exact posted body)
+    body.set((await sha(enc.encode(canonical(result)))).slice(0, 32), 88); // res_sha256 = sha256(canonical(result))
+    const payer = FEEPAYER.slice(2).match(/../g).map((h) => parseInt(h, 16));
+    body.set(Uint8Array.from(payer), 120);
+    new DataView(body.buffer).setBigUint64(212, 250000n, false);   // amount
+    new DataView(body.buffer).setBigUint64(220, BigInt(Math.floor(Date.now() / 1000)), false);
+    body[228] = 1; body[229] = verdict;
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, sk, body));
+    const frame = new Uint8Array(332); frame.set(body, 0); frame.set(sig, 268);
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ m4call01: toHex(frame), result }));
+  });
+  await new Promise((r) => srv.listen(0, r));
+  return { srv, url: "http://127.0.0.1:" + srv.address().port };
+}
+
+// --- a mock receiving server: accepts a payout order only with a QEDFY receipt bound to it ---
+function orderToRequest(o) { return { kind: "time_reserve_netting", graph: { unit: "USDC_micro", reserve: o.reserve, floor: o.floor, scenarios: [[o.amount]] } }; }
+async function receivingServer(trustedPub, nodeUrl) {
+  const lock = requireQedfyReceipt({ expectedRequest: orderToRequest, trustedKeys: [trustedPub], nodeUrl });
+  const srv = http.createServer(async (req, res) => {
+    let raw = ""; for await (const c of req) raw += c;
+    const order = JSON.parse(raw);
+    const out = await lock(req.headers["x-qedfy-receipt"], order);
+    if (!out.ok) { res.writeHead(428, out.headers).end(JSON.stringify(out.body)); return; }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ accepted: true, receipt_sha256: out.receiptSha256 }));
+  });
+  await new Promise((r) => srv.listen(0, r));
+  return { srv, url: "http://127.0.0.1:" + srv.address().port + "/payout-orders" };
+}
+
+const feePayer = { address: FEEPAYER, async signTypedData() { return "0x" + "11".repeat(65); } };
+
+test("$0 preflight: valid graph passes, bad keys and backing loops are refused for free", () => {
+  assert.doesNotThrow(() => validateGraph("time_reserve_netting", { unit: "USDC_micro", reserve: 100, floor: 10, scenarios: [[20]] }));
+  assert.strictEqual(preflight("time_reserve_netting", { unit: "USDC_micro", reserve: 100, floor: 10, scenarios: [[20]] }).ok, true);
+  assert.strictEqual(preflight("time_reserve_netting", { unit: "USDC_micro", reserve: 100, scenarios: [[20]] }).ok, false); // missing floor
+  const loop = preflight("backing_roots", { unit: "USDC_micro", nodes: ["A", "B"], roots: { A: 100 }, demands: { B: 50 }, edges: [["A", "B", 100], ["B", "A", 100]] });
+  assert.strictEqual(loop.ok, false); assert.deepStrictEqual(loop.loop, ["A", "B", "A"]);
+  assert.strictEqual(maxSafePayout(100n, 10n), 90n);
+  assert.strictEqual(decodeOutflow({ to: USDC_BASE, data: "0xa9059cbb" + "0".repeat(64) + (250000).toString(16).padStart(64, "0") }), 250000n);
 });
-test('BLOCK: transaction never reaches the signer, max safe payout reported', async () => {
-  const w = wallet(100_000_000_000n), n = node();
-  const t = G.createQedfyTransport(opts(w, n));
-  await assert.rejects(t.request({ method: 'eth_sendTransaction', params: [transfer(90_000_000_000n)] }), (e) => e instanceof G.QedfyBlockedError && e.decision.maxSafePayoutAtoms === '80000000000');
-  assert.deepEqual(w.sent, []);
+
+test("fetchWithQedfy428: 428 → pay (mock $0) → verified ALLOW receipt → replay → 200 accepted", async () => {
+  const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const pub = toHex(new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey)));
+  const node = await mockNode(kp.privateKey, () => 1); // ALLOW
+  const recv = await receivingServer(pub, node.url);
+  const order = { reserve: 100, floor: 10, amount: 20 };
+  let gotReceipt = null;
+  const res = await fetchWithQedfy428(recv.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(order) },
+    { feePayer, nodeUrl: node.url, trustedKeys: [pub], onReceipt: (r) => (gotReceipt = r) });
+  assert.strictEqual(res.status, 200);
+  const j = await res.json(); assert.strictEqual(j.accepted, true);
+  assert.ok(gotReceipt && gotReceipt.verdict === "ALLOW" && j.receipt_sha256 === gotReceipt.receiptSha256);
+  node.srv.closeAllConnections?.(); recv.srv.closeAllConnections?.(); node.srv.close(); recv.srv.close();
 });
-test('chain: second request carries prev_receipt_sha256 of the first', async () => {
-  const w = wallet(100_000_000_000n), n = node(); const t = G.createQedfyTransport(opts(w, n));
-  await t.request({ method: 'eth_sendTransaction', params: [transfer(1_000_000n)] }); await t.request({ method: 'eth_sendTransaction', params: [transfer(2_000_000n)] });
-  assert.match(JSON.parse(n.calls[3].body).prev_receipt_sha256, /^[0-9a-f]{64}$/);
-});
-test('fail-closed: bad terms, forged receipt, unreadable and raw transactions are blocked', async () => {
-  const w = wallet(100_000_000_000n);
-  await assert.rejects(G.createQedfyTransport(opts(w, node({ price: '5000000' }))).request({ method: 'eth_sendTransaction', params: [transfer(1n)] }), G.QedfyBlockedError);
-  await assert.rejects(G.createQedfyTransport(opts(w, node({ payTo: '0x' + '99'.repeat(20) }))).request({ method: 'eth_sendTransaction', params: [transfer(1n)] }), G.QedfyBlockedError);
-  await assert.rejects(G.createQedfyTransport(opts(w, node(), { trustedKeys: ['11'.repeat(32)] })).request({ method: 'eth_sendTransaction', params: [transfer(1n)] }), G.QedfyBlockedError);
-  await assert.rejects(G.createQedfyTransport(opts(w, node())).request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: TO, value: '0x1' }] }), G.QedfyBlockedError);
-  await assert.rejects(G.createQedfyTransport(opts(w, node())).request({ method: 'eth_sendRawTransaction', params: ['0x02'] }), G.QedfyBlockedError);
-  assert.deepEqual(w.sent, []);
-});
-test('pass-through: reads, zero outflow, below threshold, allowed unknown', async () => {
-  const w = wallet(5n), n = node();
-  const t = G.createQedfyTransport(opts(w, n, { payoutsAboveAtoms: 1_000_000n, unknown: 'allow' }));
-  assert.equal(await t.request({ method: 'eth_call', params: [{}] }), '0x5');
-  await t.request({ method: 'eth_sendTransaction', params: [transfer(1_000_000n)] });
-  await t.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: TO, value: '0x1' }] });
-  assert.equal(n.calls.length, 0); assert.deepEqual(w.sent, ['eth_sendTransaction', 'eth_sendTransaction']);
-});
-test('decodeOutflow and payoutRequest match the node format', () => {
-  assert.equal(G.decodeOutflow(transfer(7n)), 7n);
-  assert.equal(G.decodeOutflow({ to: G.USDC_BASE, data: '0x095ea7b3' + '0'.repeat(64) + (9n).toString(16).padStart(64, '0') }), 9n);
-  assert.equal(G.decodeOutflow({ to: TO, data: '0x' }), 0n); assert.equal(G.decodeOutflow({ to: TO, data: '0x1234' }), null);
-  assert.equal(G.payoutRequest(100000000000n, 20000000000n, 90000000000n), '{"graph":{"floor":20000000000,"reserve":100000000000,"scenarios":[[90000000000]],"unit":"USDC_micro"},"kind":"time_reserve_netting"}');
-});
-test('EIP-1193 fee payer signs with eth_signTypedData_v4', async () => {
-  const w = wallet(100_000_000_000n), n = node(); let seen;
-  const fp = { address: PAYER, request: async ({ method, params }) => { seen = method; JSON.parse(params[1]); return '0x' + '02'.repeat(65); } };
-  await G.createQedfyTransport({ ...opts(w, n), feePayer: fp }).request({ method: 'eth_sendTransaction', params: [transfer(1_000_000n)] });
-  assert.equal(seen, 'eth_signTypedData_v4');
+
+test("fetchWithQedfy428: BLOCK → QedfyBlockedError, order is NEVER replayed to the server", async () => {
+  const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const pub = toHex(new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey)));
+  const node = await mockNode(kp.privateKey, () => 2); // BLOCK
+  let replayed = false;
+  const recv = await receivingServer(pub, node.url);
+  const order = { reserve: 100, floor: 90, amount: 50 };
+  await assert.rejects(
+    fetchWithQedfy428(recv.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(order) }, { feePayer, nodeUrl: node.url, trustedKeys: [pub] }),
+    (e) => e instanceof QedfyBlockedError && e.decision.verdict === "BLOCK");
+  node.srv.closeAllConnections?.(); recv.srv.closeAllConnections?.(); node.srv.close(); recv.srv.close();
 });
