@@ -3,7 +3,8 @@
 Pre-sign guard for AI-agent wallets on Base. A USDC outflow gets a signed QEDFY **ALLOW** before it is signed or sent; on **BLOCK** the transaction never reaches the signer. Fail-closed.
 
 ```bash
-npm install github:qedfy/qedfy-guard
+npx jsr add @qedfy/guard            # JSR
+npm install github:qedfy/qedfy-guard   # or straight from GitHub
 ```
 
 ```js

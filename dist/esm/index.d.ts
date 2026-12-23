@@ -1,6 +1,13 @@
-export declare const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-export declare const QEDFY_SAFE = "0x06ff39b10ac09d48f391aadec277b6e093676826";
-export declare const DEFAULT_MAX_PRICE_ATOMS = 250000;
+/**
+ * @qedfy/guard — pre-sign guard for agent wallets. Wrap any EIP-1193 provider (viem `custom(...)`, ethers BrowserProvider,
+ * a wallet SDK) so that a USDC outflow on Base is checked by QEDFY BEFORE it is signed or sent: one paid x402 call
+ * (0.25 USDC from a separate fee-payer wallet), a verified M4CALL01 receipt, and only then the original request.
+ * On BLOCK the transaction never reaches the signer. Fail-closed: errors block.
+ */
+import { type Verdict } from "@qedfy/verify";
+export declare const USDC_BASE: string;
+export declare const QEDFY_SAFE: string;
+export declare const DEFAULT_MAX_PRICE_ATOMS: number;
 export interface Eip1193 {
     request(args: {
         method: string;
@@ -71,6 +78,13 @@ export declare function decodeOutflow(tx: {
 /** Largest payout that keeps the floor (client-computed, not a node verdict). */
 export declare const maxSafePayout: (reserve: bigint, floor: bigint) => bigint;
 export declare function payoutRequest(reserve: bigint, floor: bigint, payout: bigint, prev?: string): string;
+export interface PaidCallResult {
+    verdict: Verdict;
+    receiptHex: string;
+    receiptSha256: string;
+    tx: string;
+    result: unknown;
+}
 /** One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt. */
 export declare function qedfyPaidCall(body: string, o: {
     feePayer: FeePayer;
@@ -79,13 +93,7 @@ export declare function qedfyPaidCall(body: string, o: {
     trustedKeys?: readonly string[];
     fetch?: typeof fetch;
     waitSec?: number;
-}): Promise<{
-    verdict: import("@qedfy/verify").Verdict;
-    receiptHex: string;
-    receiptSha256: string;
-    tx: string;
-    result: unknown;
-}>;
+}): Promise<PaidCallResult>;
 /**
  * createQedfyTransport: returns an EIP-1193 provider. Read-only calls pass through untouched.
  * viem:   createWalletClient({ account, chain: base, transport: custom(createQedfyTransport({ provider: window.ethereum, feePayer, floorAtoms })) })
