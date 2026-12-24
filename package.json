@@ -43,8 +43,5 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json','{\\\"type\\\":\\\"commonjs\\\"}')\"",
     "test": "node --test test/*.test.mjs"
-  },
-  "dependencies": {
-    "@qedfy/verify": "github:qedfy/qedfy-verify"
   }
 }

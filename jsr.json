@@ -7,5 +7,8 @@
     "dist",
     "node_modules",
     "tsconfig*.json"
-  ]
+  ],
+  "imports": {
+    "@qedfy/verify": "jsr:@qedfy/verify@^0.1.1"
+  }
 }

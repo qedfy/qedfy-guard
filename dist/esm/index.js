@@ -310,3 +310,6 @@ export function resolveNode() {
         return { url: gw.replace(/\/$/, ""), fallbackUrl: QEDFY_NODE_URL };
     return { url: QEDFY_NODE_URL };
 }
+export * from "./adapters/guard-core.js";
+export * from "./adapters/coinbase-agentkit.js";
+export * from "./adapters/elizaos-plugin.js";

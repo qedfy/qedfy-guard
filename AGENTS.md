@@ -22,3 +22,11 @@ Rules:
 - A receipt is a signed result for the numbers supplied: not permission to execute, not proof of solvency.
 
 Not in this version: Solana, simulation of arbitrary contract calls, on-chain enforcement (planned, requires audit). Starter: https://github.com/qedfy/safe-treasury-agent-starter
+
+## QEDFY install (one-liners)
+- MCP (agents): `claude mcp add qedfy -- uvx qedfy-mcp`
+- Python verify: `pip install qedfy-verify`
+- JS verify (JSR): `npx jsr add @qedfy/verify` · guard: `npx jsr add @qedfy/guard`
+- Framework adapters: `qedfyGuardAgentKitAction` (Coinbase AgentKit), `qedfyElizaAction` / `qedfyLangGraphTool` (ElizaOS / LangGraph)
+- Receiving-side input lock: `expressRequireQedfyReceipt` (JS) / `verify_qedfy_header` (Py)
+Non-custodial: 0.25 USDC per check via the K8-r2 enclave, straight to the Treasury Safe. No custody, no hidden steps.

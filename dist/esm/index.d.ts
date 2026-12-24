@@ -148,3 +148,6 @@ export declare function resolveNode(): {
     url: string;
     fallbackUrl?: string;
 };
+export * from "./adapters/guard-core.js";
+export * from "./adapters/coinbase-agentkit.js";
+export * from "./adapters/elizaos-plugin.js";
