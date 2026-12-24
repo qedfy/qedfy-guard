@@ -278,7 +278,16 @@ export async function fetchWithQedfy428(input, init, opts) {
         throw new Error("paid-check budget reached (" + max + ")");
     _budget.set(opts, used);
     const nodeBase = (opts.nodeUrl ?? String(ch.node_url || "")).replace(/\/v1\/call$/, "");
-    const paid = await qedfyPaidCall(body, { feePayer: opts.feePayer, maxPriceAtoms: opts.maxPriceAtoms, nodeUrl: nodeBase || undefined, trustedKeys: opts.trustedKeys, fetch: opts.fetch, waitSec: opts.waitSec });
+    const call = (u) => qedfyPaidCall(body, { feePayer: opts.feePayer, maxPriceAtoms: opts.maxPriceAtoms, nodeUrl: u, trustedKeys: opts.trustedKeys, fetch: opts.fetch, waitSec: opts.waitSec });
+    let paid;
+    try {
+        paid = await call(nodeBase || undefined);
+    }
+    catch (e) {
+        if (!opts.fallbackUrl)
+            throw e;
+        paid = await call(opts.fallbackUrl.replace(/\/v1\/call$/, "").replace(/\/$/, "")); // transparent fallback to the direct enclave
+    }
     opts.onReceipt?.(paid);
     const required = (ch.required_verdict ?? "ALLOW");
     if (paid.verdict !== required)
@@ -287,4 +296,17 @@ export async function fetchWithQedfy428(input, init, opts) {
     const headers = new Headers(init?.headers ?? undefined);
     headers.set(opts.receiptHeader ?? "X-QEDFY-Receipt", env);
     return f(input, { ...init, headers });
+}
+/** Resolve the node endpoint. QEDFY_NODE wins (explicit). Else, if QEDFY_GATEWAY is set, use it with the
+ * direct enclave as transparent fallback. Else the direct enclave. Lets a published package talk to
+ * https://api.qedfy.com and fall back to K8-r2 across a DNS switch, with zero change to the default. */
+export function resolveNode() {
+    const env = (k) => globalThis?.process?.env?.[k];
+    const explicit = env("QEDFY_NODE");
+    if (explicit)
+        return { url: explicit.replace(/\/$/, "") };
+    const gw = env("QEDFY_GATEWAY");
+    if (gw)
+        return { url: gw.replace(/\/$/, ""), fallbackUrl: QEDFY_NODE_URL };
+    return { url: QEDFY_NODE_URL };
 }

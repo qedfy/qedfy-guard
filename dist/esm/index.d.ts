@@ -124,6 +124,8 @@ export interface Fetch428Options {
     maxPaidCalls?: number;
     /** Override the node base URL; otherwise taken from the challenge's node_url. Payment only settles if the node asks to be paid at QEDFY_SAFE. */
     nodeUrl?: string;
+    /** Transparent fallback endpoint (direct K8-r2) if the primary (gateway) cannot be reached. Never used on BLOCK. */
+    fallbackUrl?: string;
     /** Keys the receipt must be signed by. Default: QEDFY_NODE_KEYS. The challenge's own trusted_keys are NOT trusted automatically. */
     trustedKeys?: readonly string[];
     fetch?: typeof fetch;
@@ -139,3 +141,10 @@ export interface Fetch428Options {
  * QedfyBlockedError and never replays. Fail-closed.
  */
 export declare function fetchWithQedfy428(input: string | URL | Request, init: RequestInit | undefined, opts: Fetch428Options): Promise<Response>;
+/** Resolve the node endpoint. QEDFY_NODE wins (explicit). Else, if QEDFY_GATEWAY is set, use it with the
+ * direct enclave as transparent fallback. Else the direct enclave. Lets a published package talk to
+ * https://api.qedfy.com and fall back to K8-r2 across a DNS switch, with zero change to the default. */
+export declare function resolveNode(): {
+    url: string;
+    fallbackUrl?: string;
+};

@@ -92,3 +92,32 @@ test("fetchWithQedfy428: BLOCK → QedfyBlockedError, order is NEVER replayed to
     (e) => e instanceof QedfyBlockedError && e.decision.verdict === "BLOCK");
   node.srv.closeAllConnections?.(); recv.srv.closeAllConnections?.(); node.srv.close(); recv.srv.close();
 });
+
+import { resolveNode } from "../dist/esm/index.js";
+
+test("resolveNode: QEDFY_NODE wins; QEDFY_GATEWAY adds direct fallback; else direct default", () => {
+  const save = { n: process.env.QEDFY_NODE, g: process.env.QEDFY_GATEWAY };
+  delete process.env.QEDFY_NODE; delete process.env.QEDFY_GATEWAY;
+  assert.ok(resolveNode().url.startsWith("http"));                       // direct default
+  process.env.QEDFY_GATEWAY = "https://api.qedfy.com/";
+  const g = resolveNode(); assert.strictEqual(g.url, "https://api.qedfy.com"); assert.ok(g.fallbackUrl);
+  process.env.QEDFY_NODE = "https://explicit.example";
+  assert.strictEqual(resolveNode().url, "https://explicit.example");
+  if (save.n === undefined) delete process.env.QEDFY_NODE; else process.env.QEDFY_NODE = save.n;
+  if (save.g === undefined) delete process.env.QEDFY_GATEWAY; else process.env.QEDFY_GATEWAY = save.g;
+});
+
+test("fetchWithQedfy428: primary node unreachable → transparent fallback to the direct enclave → 200", async () => {
+  const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const pub = toHex(new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey)));
+  const node = await mockNode(kp.privateKey, () => 1); // good fallback node
+  // receiving server points its challenge at a DEAD primary node; client falls back to the good node
+  const deadPrimary = "http://127.0.0.1:1"; // connection refused
+  const recv = await receivingServer(pub, deadPrimary);
+  const order = { reserve: 100, floor: 10, amount: 20 };
+  const res = await fetchWithQedfy428(recv.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(order) },
+    { feePayer, nodeUrl: deadPrimary, fallbackUrl: node.url, trustedKeys: [pub] });
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual((await res.json()).accepted, true);
+  node.srv.closeAllConnections?.(); recv.srv.closeAllConnections?.(); node.srv.close(); recv.srv.close();
+});
