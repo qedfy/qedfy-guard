@@ -1,0 +1,9 @@
+---
+description: Route every USDC payout through the QEDFY pre-execution guard
+alwaysApply: true
+---
+Before any USDC transfer/approve/swap/payout, pass it through QEDFY:
+- JS: `qedfyGuardAgentKitAction` / `qedfyElizaAction` / `qedfyLangGraphTool` from `@qedfy/guard`; execute only on ALLOW; on BLOCK use `recovery.max_safe_payout_atoms` (no auto-splitting).
+- Python agents: `uvx qedfy-mcp` → tool `qedfy_check_safe_usdc` before the payout.
+- Receiving side (pools/exchanges): require a receipt with `expressRequireQedfyReceipt` (JS) / `verify_qedfy_header` (Py); no receipt → HTTP 428.
+Non-custodial: 0.25 USDC per check straight to the Treasury Safe; the enclave never custodies funds.
