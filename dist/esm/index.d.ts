@@ -5,9 +5,13 @@
  * On BLOCK the transaction never reaches the signer. Fail-closed: errors block.
  */
 import { type Verdict, type ReceiptInput } from "@qedfy/verify";
+/** Canonical native USDC contract address on Base mainnet (chain ID 8453). */
 export declare const USDC_BASE: string;
+/** QEDFY Safe treasury address on Base verified before signing any x402 EIP-3009 fee authorization. */
 export declare const QEDFY_SAFE: string;
+/** Default maximum x402 check fee in USDC atomic units (250,000 = 0.25 USDC). */
 export declare const DEFAULT_MAX_PRICE_ATOMS: number;
+/** Minimal EIP-1193 JSON-RPC provider interface (`request({ method, params })`). */
 export interface Eip1193 {
     request(args: {
         method: string;
@@ -27,6 +31,7 @@ export type FeePayer = {
     address: string;
     request: Eip1193["request"];
 };
+/** Configuration options for `createQedfyTransport` and `withQedfyGuard`. */
 export interface GuardOptions {
     /** The provider your agent uses to sign and send. */
     provider: Eip1193;
@@ -49,6 +54,7 @@ export interface GuardOptions {
     chain?: boolean;
     waitSec?: number;
 }
+/** Audit record emitted on every guarded transaction check (`EXECUTE`, `DO_NOT_EXECUTE`, or `NOT_REQUIRED`). */
 export interface GuardDecision {
     decision: "EXECUTE" | "DO_NOT_EXECUTE" | "NOT_REQUIRED";
     reason: string;
@@ -68,6 +74,7 @@ export interface GuardDecision {
         note: string;
     };
 }
+/** Error thrown when QEDFY blocks an outflow or fails closed on an unreadable/unverified transaction. */
 export declare class QedfyBlockedError extends Error {
     decision: GuardDecision;
     constructor(decision: GuardDecision);
@@ -82,7 +89,9 @@ export declare function decodeOutflow(tx: {
 }): bigint | null;
 /** Largest payout that keeps the floor (client-computed, not a node verdict). */
 export declare const maxSafePayout: (reserve: bigint, floor: bigint) => bigint;
+/** Build canonical `time_reserve_netting` JSON request payload for a single USDC payout check. */
 export declare function payoutRequest(reserve: bigint, floor: bigint, payout: bigint, prev?: string): string;
+/** Verified M4CALL01 verdict, hex frame, SHA-256 hash, and settlement tx returned by `qedfyPaidCall`. */
 export interface PaidCallResult {
     verdict: Verdict;
     receiptHex: string;

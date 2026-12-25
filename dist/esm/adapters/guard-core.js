@@ -2,6 +2,7 @@
  * execute() only on ALLOW; Minimal Repair (max_safe_payout, no auto-splitting) on BLOCK. Honest: no hidden steps. */
 import { payoutRequest, qedfyPaidCall, maxSafePayout, preflight } from "../index.js";
 const big = (x) => (typeof x === "bigint" ? x : BigInt(Math.trunc(x)));
+/** Run free offline preflight, perform one paid x402 check, and execute the payout callback strictly on ALLOW. */
 export async function guardedPayout(cfg, intent, execute) {
     const reserve = big(intent.reserve), floor = big(intent.floor), payout = big(intent.payout);
     const graph = { unit: "USDC_micro", reserve: Number(reserve), floor: Number(floor), scenarios: [[Number(payout)]] };

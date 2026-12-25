@@ -5,9 +5,13 @@
  * On BLOCK the transaction never reaches the signer. Fail-closed: errors block.
  */
 import { verifyReceipt, canonical, encodeEnvelope, QEDFY_NODE_URL, QEDFY_NODE_KEYS } from "@qedfy/verify";
+/** Canonical native USDC contract address on Base mainnet (chain ID 8453). */
 export const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+/** QEDFY Safe treasury address on Base verified before signing any x402 EIP-3009 fee authorization. */
 export const QEDFY_SAFE = "0x06ff39b10ac09d48f391aadec277b6e093676826";
+/** Default maximum x402 check fee in USDC atomic units (250,000 = 0.25 USDC). */
 export const DEFAULT_MAX_PRICE_ATOMS = 250000;
+/** Error thrown when QEDFY blocks an outflow or fails closed on an unreadable/unverified transaction. */
 export class QedfyBlockedError extends Error {
     decision;
     constructor(decision) {
@@ -38,6 +42,7 @@ export function decodeOutflow(tx) {
 }
 /** Largest payout that keeps the floor (client-computed, not a node verdict). */
 export const maxSafePayout = (reserve, floor) => (reserve > floor ? reserve - floor : 0n);
+/** Build canonical `time_reserve_netting` JSON request payload for a single USDC payout check. */
 export function payoutRequest(reserve, floor, payout, prev) {
     for (const v of [reserve, floor, payout])
         if (v < 0n || v > MAXI)

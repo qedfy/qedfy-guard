@@ -6,16 +6,21 @@
  */
 import { verifyReceipt, canonical, encodeEnvelope, QEDFY_NODE_URL, QEDFY_NODE_KEYS, type VerifyResult, type Verdict, type ReceiptInput } from "@qedfy/verify";
 
+/** Canonical native USDC contract address on Base mainnet (chain ID 8453). */
 export const USDC_BASE: string = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+/** QEDFY Safe treasury address on Base verified before signing any x402 EIP-3009 fee authorization. */
 export const QEDFY_SAFE: string = "0x06ff39b10ac09d48f391aadec277b6e093676826";
+/** Default maximum x402 check fee in USDC atomic units (250,000 = 0.25 USDC). */
 export const DEFAULT_MAX_PRICE_ATOMS: number = 250000;
 
+/** Minimal EIP-1193 JSON-RPC provider interface (`request({ method, params })`). */
 export interface Eip1193 { request(args: { method: string; params?: unknown[] | object }): Promise<any>; }
 /** The wallet that pays the 0.25 USDC fee. Keep it separate from the treasury (Burner Payer Wallet). */
 export type FeePayer =
   | { address: string; signTypedData(td: { domain: any; types: any; primaryType: string; message: any }): Promise<string> }   // viem Account
   | { address: string; request: Eip1193["request"] };                                                                         // EIP-1193 wallet
 
+/** Configuration options for `createQedfyTransport` and `withQedfyGuard`. */
 export interface GuardOptions {
   /** The provider your agent uses to sign and send. */
   provider: Eip1193;
@@ -38,6 +43,7 @@ export interface GuardOptions {
   chain?: boolean;
   waitSec?: number;
 }
+/** Audit record emitted on every guarded transaction check (`EXECUTE`, `DO_NOT_EXECUTE`, or `NOT_REQUIRED`). */
 export interface GuardDecision {
   decision: "EXECUTE" | "DO_NOT_EXECUTE" | "NOT_REQUIRED";
   reason: string; outflowAtoms?: string; reserveAtoms?: string; verdict?: string; receipt?: { hex: string; sha256: string; tx: string };
@@ -45,6 +51,7 @@ export interface GuardDecision {
   /** Minimal Repair: present on BLOCK. The largest payout that would keep the floor — client-computed, NO auto-splitting. */
   recovery?: { maxSafePayoutAtoms: string; note: string };
 }
+/** Error thrown when QEDFY blocks an outflow or fails closed on an unreadable/unverified transaction. */
 export class QedfyBlockedError extends Error {
   constructor(public decision: GuardDecision) { super("QEDFY: " + decision.reason); this.name = "QedfyBlockedError"; }
 }
@@ -69,6 +76,7 @@ export function decodeOutflow(tx: { from?: string; to?: string; data?: string; i
 /** Largest payout that keeps the floor (client-computed, not a node verdict). */
 export const maxSafePayout = (reserve: bigint, floor: bigint): bigint => (reserve > floor ? reserve - floor : 0n);
 
+/** Build canonical `time_reserve_netting` JSON request payload for a single USDC payout check. */
 export function payoutRequest(reserve: bigint, floor: bigint, payout: bigint, prev?: string): string {
   for (const v of [reserve, floor, payout]) if (v < 0n || v > MAXI) throw new Error("amount out of range");
   const r: any = { kind: "time_reserve_netting", graph: { unit: "USDC_micro", reserve: Number(reserve), floor: Number(floor), scenarios: [[Number(payout)]] } };
@@ -81,6 +89,7 @@ const b64 = (s: string) => { const b = new TextEncoder().encode(s); let x = ""; 
 const unb64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
 const rand32 = () => "0x" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) => v.toString(16).padStart(2, "0")).join("");
 
+/** Verified M4CALL01 verdict, hex frame, SHA-256 hash, and settlement tx returned by `qedfyPaidCall`. */
 export interface PaidCallResult { verdict: Verdict; receiptHex: string; receiptSha256: string; tx: string; result: unknown }
 
 /** One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt. */

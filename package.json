@@ -1,6 +1,6 @@
 {
   "name": "@qedfy/guard",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Pre-sign guard for AI-agent wallets: a USDC outflow on Base gets a signed QEDFY ALLOW before it is signed or sent (x402, 0.25 USDC from a separate fee-payer wallet). EIP-1193 / viem custom transport. Fail-closed.",
   "license": "MIT",
   "type": "module",
@@ -43,5 +43,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json','{\\\"type\\\":\\\"commonjs\\\"}')\"",
     "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
   }
 }

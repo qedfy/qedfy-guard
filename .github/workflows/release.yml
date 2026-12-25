@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: npm install
+      - run: npx --yes jsr add @qedfy/verify@^0.1.3
       - run: npm run build
       - run: npm test
-      - run: npx jsr publish
+      - run: git checkout -- package.json jsr.json && rm -f .npmrc
+      - run: npx --yes jsr publish --allow-dirty
