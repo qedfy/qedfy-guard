@@ -4,7 +4,7 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
-  id-token: write          # JSR OIDC trusted publishing (link the repo to the JSR package once; no JSR_TOKEN secret)
+  id-token: write
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -12,8 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: npm install --no-save typescript@^5.7.2 "@qedfy/verify@npm:@jsr/qedfy__verify@^0.1.2" --registry=https://npm.jsr.io --legacy-peer-deps || (npm install && npx --yes jsr add @qedfy/verify@^0.1.1)
+      - run: |
+          printf "@jsr:registry=https://npm.jsr.io\n" > .npmrc
+          npm install
+          npm install --no-save "@qedfy/verify@npm:@jsr/qedfy__verify@0.1.3"
       - run: npm run build
       - run: npm test
-      - run: git checkout -- package.json jsr.json && rm -f .npmrc
+      - run: rm -f .npmrc
       - run: npx --yes jsr publish --allow-dirty
