@@ -11,6 +11,6 @@
     "package-lock.json"
   ],
   "imports": {
-    "@qedfy/verify": "jsr:@qedfy/verify@^0.1.3"
+    "@qedfy/verify": "jsr:@qedfy/verify@^0.1.1"
   }
 }
