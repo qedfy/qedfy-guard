@@ -1,4 +1,5 @@
 name: release
+# One signed tag vX.Y.Z publishes the same commit to JSR and npm via OIDC (no tokens, provenance on both).
 on:
   push:
     tags: ["v*"]
@@ -11,12 +12,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - run: |
-          printf "@jsr:registry=https://npm.jsr.io\n" > .npmrc
-          npm install
-          npm install --no-save "@qedfy/verify@npm:@jsr/qedfy__verify@0.1.3"
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - name: Tag must match package.json and jsr.json
+        run: |
+          V="v$(node -p 'require(`./package.json`).version')"; J="v$(node -p 'require(`./jsr.json`).version')"
+          test "$V" = "$GITHUB_REF_NAME" && test "$J" = "$GITHUB_REF_NAME"
+      - run: npm install
       - run: npm run build
       - run: npm test
-      - run: rm -f .npmrc
-      - run: npx --yes jsr publish --allow-dirty
+      - name: Publish to JSR (OIDC)
+        run: npx --yes jsr publish --allow-dirty
+      - name: Publish to npm (Trusted Publishing, OIDC)
+        run: |
+          N="$(node -p 'require(`./package.json`).name')"; V="$(node -p 'require(`./package.json`).version')"
+          if npm view "$N@$V" version >/dev/null 2>&1; then echo "$N@$V already on npm, skipping"; else npm publish --access public; fi
