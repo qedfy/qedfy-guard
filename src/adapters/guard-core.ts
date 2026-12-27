@@ -1,9 +1,9 @@
-/** Shared non-custodial payout-guard engine used by the framework adapters. $0 preflight → one paid K8-r2 check →
+/** Shared non-custodial payout-guard engine used by the framework adapters. $0 preflight → one paid QEDFY check →
  * execute() only on ALLOW; Minimal Repair (max_safe_payout, no auto-splitting) on BLOCK. Honest: no hidden steps. */
 import { payoutRequest, qedfyPaidCall, maxSafePayout, preflight, type FeePayer } from "../index.js";
 
 /** Shared configuration for framework payout-guard adapters (fee-payer wallet, node endpoint, trusted keys). */
-export interface QedfyGuardConfig { feePayer: FeePayer; nodeUrl?: string; trustedKeys?: readonly string[]; referrer?: string; maxPriceAtoms?: number; fetch?: typeof fetch; }
+export interface QedfyGuardConfig { feePayer: FeePayer; nodeUrl?: string; fallbackUrl?: string; trustedKeys?: readonly string[]; referrer?: string; maxPriceAtoms?: number; fetch?: typeof fetch; }
 /** Payout parameters in atomic USDC units (`reserve`, `floor`, `payout`). */
 export interface PayoutIntent { reserve: bigint | number; floor: bigint | number; payout: bigint | number; }
 /** Structured outcome of a QEDFY-guarded payout attempt, including Minimal Repair recovery hints on BLOCK. */
@@ -24,7 +24,7 @@ export async function guardedPayout<A extends PayoutIntent, R>(cfg: QedfyGuardCo
   const graph = { unit: "USDC_micro", reserve: Number(reserve), floor: Number(floor), scenarios: [[Number(payout)]] };
   const pf = preflight("time_reserve_netting", graph);
   if (!pf.ok) return { executed: false, verdict: "PREFLIGHT_FAIL", reason: pf.reason, referrer: cfg.referrer };
-  const paid = await qedfyPaidCall(payoutRequest(reserve, floor, payout), { feePayer: cfg.feePayer, nodeUrl: cfg.nodeUrl, trustedKeys: cfg.trustedKeys, maxPriceAtoms: cfg.maxPriceAtoms, fetch: cfg.fetch });
+  const paid = await qedfyPaidCall(payoutRequest(reserve, floor, payout), { feePayer: cfg.feePayer, nodeUrl: cfg.nodeUrl, fallbackUrl: cfg.fallbackUrl, trustedKeys: cfg.trustedKeys, maxPriceAtoms: cfg.maxPriceAtoms, fetch: cfg.fetch });
   if (paid.verdict !== "ALLOW") {
     const m = maxSafePayout(reserve, floor), short = payout - m;
     return { executed: false, verdict: "BLOCK", receipt_sha256: paid.receiptSha256, tx: paid.tx, reason: "QEDFY BLOCK — payout would break the floor; no auto-splitting", recovery: { max_safe_payout_atoms: m.toString(), shortfall_atoms: (short > 0n ? short : 0n).toString(), auto_split: false }, referrer: cfg.referrer };

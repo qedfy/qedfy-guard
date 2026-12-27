@@ -10,5 +10,5 @@ export function qedfyLangGraphTool(cfg, inner) {
 }
 /** Build an ElizaOS plugin wrapping an array of payout actions with the QEDFY non-custodial guard. */
 export function qedfyElizaPlugin(cfg, actions) {
-    return { name: "qedfy", description: "Pre-execution solvency guard for agent payouts (non-custodial; 0.25 USDC check via K8-r2).", actions: actions.map((a) => qedfyElizaAction(cfg, a)) };
+    return { name: "qedfy", description: "Pre-execution solvency guard for agent payouts (non-custodial; 0.25 USDC check in the QEDFY TDX enclave).", actions: actions.map((a) => qedfyElizaAction(cfg, a)) };
 }

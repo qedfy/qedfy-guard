@@ -44,6 +44,8 @@ export interface GuardOptions {
     unknown?: "block" | "allow";
     maxPriceAtoms?: number;
     nodeUrl?: string;
+    /** Direct-enclave fallback (see Fetch428Options.fallbackUrl): same signed payment re-sent, never re-signed. */
+    fallbackUrl?: string;
     trustedKeys?: readonly string[];
     /** Override where the reserve comes from (default: USDC balanceOf(from) read through the same provider). */
     reserveAtoms?: (from: string) => Promise<bigint>;
@@ -99,11 +101,18 @@ export interface PaidCallResult {
     tx: string;
     result: unknown;
 }
-/** One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt. */
+/**
+ * One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt.
+ * Never signs twice: the EIP-3009 authorization is signed ONCE. After signing, a network error or 502/503/504
+ * re-sends the SAME payment-signature (same nonce, same body bytes): to the same endpoint, or to `fallbackUrl`
+ * (the direct enclave) if given. A USDC nonce settles at most once, so a retry can never charge twice.
+ * Before signing (the 402 offer) the client may freely ask `fallbackUrl` for a fresh offer.
+ */
 export declare function qedfyPaidCall(body: string, o: {
     feePayer: FeePayer;
     maxPriceAtoms?: number;
     nodeUrl?: string;
+    fallbackUrl?: string;
     trustedKeys?: readonly string[];
     fetch?: typeof fetch;
     waitSec?: number;
@@ -133,8 +142,15 @@ export interface Fetch428Options {
     maxPaidCalls?: number;
     /** Override the node base URL; otherwise taken from the challenge's node_url. Payment only settles if the node asks to be paid at QEDFY_SAFE. */
     nodeUrl?: string;
-    /** Transparent fallback endpoint (direct K8-r2) if the primary (gateway) cannot be reached. Never used on BLOCK. */
+    /** Direct-enclave fallback if the primary (gateway) fails with 502/503/504 or a network error. Before signing it asks
+     * for a fresh offer; after signing it re-sends the SAME payment-signature (never signs a second time). Never used on BLOCK. */
     fallbackUrl?: string;
+    /** Rebuild the QEDFY request from YOUR OWN order before paying (recommended). The client pays only if
+     * sha256(canonical(expectedRequest(order))) equals the challenge's expected_req_sha256 — a receiver cannot make
+     * you pay for a different request. */
+    expectedRequest?: (order: unknown) => object | string;
+    /** Your order for expectedRequest. Default: JSON.parse(init.body) when the body is a string. */
+    order?: unknown;
     /** Keys the receipt must be signed by. Default: QEDFY_NODE_KEYS. The challenge's own trusted_keys are NOT trusted automatically. */
     trustedKeys?: readonly string[];
     fetch?: typeof fetch;
@@ -152,7 +168,7 @@ export interface Fetch428Options {
 export declare function fetchWithQedfy428(input: string | URL | Request, init: RequestInit | undefined, opts: Fetch428Options): Promise<Response>;
 /** Resolve the node endpoint. QEDFY_NODE wins (explicit). Else, if QEDFY_GATEWAY is set, use it with the
  * direct enclave as transparent fallback. Else the direct enclave. Lets a published package talk to
- * https://api.qedfy.com and fall back to K8-r2 across a DNS switch, with zero change to the default. */
+ * https://api.qedfy.com and fall back to the direct enclave, with zero change to the default. */
 export declare function resolveNode(): {
     url: string;
     fallbackUrl?: string;

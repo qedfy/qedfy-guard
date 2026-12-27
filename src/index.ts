@@ -4,7 +4,7 @@
  * (0.25 USDC from a separate fee-payer wallet), a verified M4CALL01 receipt, and only then the original request.
  * On BLOCK the transaction never reaches the signer. Fail-closed: errors block.
  */
-import { verifyReceipt, canonical, encodeEnvelope, QEDFY_NODE_URL, QEDFY_NODE_KEYS, type VerifyResult, type Verdict, type ReceiptInput } from "@qedfy/verify";
+import { verifyReceipt, canonical, encodeEnvelope, sha256Hex, QEDFY_NODE_URL, QEDFY_NODE_KEYS, type VerifyResult, type Verdict, type ReceiptInput } from "@qedfy/verify";
 
 /** Canonical native USDC contract address on Base mainnet (chain ID 8453). */
 export const USDC_BASE: string = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -33,6 +33,8 @@ export interface GuardOptions {
   unknown?: "block" | "allow";
   maxPriceAtoms?: number;
   nodeUrl?: string;
+  /** Direct-enclave fallback (see Fetch428Options.fallbackUrl): same signed payment re-sent, never re-signed. */
+  fallbackUrl?: string;
   trustedKeys?: readonly string[];
   /** Override where the reserve comes from (default: USDC balanceOf(from) read through the same provider). */
   reserveAtoms?: (from: string) => Promise<bigint>;
@@ -92,16 +94,40 @@ const rand32 = () => "0x" + Array.from(crypto.getRandomValues(new Uint8Array(32)
 /** Verified M4CALL01 verdict, hex frame, SHA-256 hash, and settlement tx returned by `qedfyPaidCall`. */
 export interface PaidCallResult { verdict: Verdict; receiptHex: string; receiptSha256: string; tx: string; result: unknown }
 
-/** One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt. */
-export async function qedfyPaidCall(body: string, o: { feePayer: FeePayer; maxPriceAtoms?: number; nodeUrl?: string; trustedKeys?: readonly string[]; fetch?: typeof fetch; waitSec?: number }): Promise<PaidCallResult> {
-  const f = o.fetch ?? fetch, url = (o.nodeUrl ?? QEDFY_NODE_URL) + "/v1/call", max = o.maxPriceAtoms ?? DEFAULT_MAX_PRICE_ATOMS;
-  const r1 = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+/** HTTP statuses after which a SIGNED payment is re-sent (same signature, same nonce) instead of re-signed. */
+const TRANSIENT = new Set([502, 503, 504]);
+const isTransient = (st: number) => TRANSIENT.has(st);
+const base = (u: string) => u.replace(/\/v1\/call$/, "").replace(/\/$/, "");
+
+/**
+ * One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt.
+ * Never signs twice: the EIP-3009 authorization is signed ONCE. After signing, a network error or 502/503/504
+ * re-sends the SAME payment-signature (same nonce, same body bytes): to the same endpoint, or to `fallbackUrl`
+ * (the direct enclave) if given. A USDC nonce settles at most once, so a retry can never charge twice.
+ * Before signing (the 402 offer) the client may freely ask `fallbackUrl` for a fresh offer.
+ */
+export async function qedfyPaidCall(body: string, o: { feePayer: FeePayer; maxPriceAtoms?: number; nodeUrl?: string; fallbackUrl?: string; trustedKeys?: readonly string[]; fetch?: typeof fetch; waitSec?: number }): Promise<PaidCallResult> {
+  const f = o.fetch ?? fetch, max = o.maxPriceAtoms ?? DEFAULT_MAX_PRICE_ATOMS;
+  const primary = base(o.nodeUrl ?? QEDFY_NODE_URL), fb = o.fallbackUrl ? base(o.fallbackUrl) : undefined;
+  let url = primary + "/v1/call";
+  // --- 1) offer (nothing signed yet: switching endpoint is free) ---
+  let r1: Response | undefined, e1: unknown;
+  try { r1 = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body }); } catch (e) { e1 = e; }
+  if (fb && fb !== primary && (!r1 || isTransient(r1.status))) {
+    url = fb + "/v1/call";
+    r1 = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+  } else if (!r1) throw e1;
   if (r1.status !== 402) throw new Error("expected 402 offer, got " + r1.status + " " + (await r1.text()).slice(0, 200));
   const acc = JSON.parse(unb64(r1.headers.get("payment-required") ?? "")).accepts[0];
-  if (lower(acc.payTo) !== QEDFY_SAFE || acc.network !== "eip155:8453" || lower(acc.asset) !== lower(USDC_BASE) || !/^\d+$/.test(acc.amount) || +acc.amount <= 0 || +acc.amount > max)
+  if (lower(acc.payTo) !== QEDFY_SAFE || acc.network !== "eip155:8453" || lower(acc.asset) !== lower(USDC_BASE) || (acc.scheme ?? "exact") !== "exact" || !/^\d+$/.test(acc.amount) || +acc.amount <= 0 || +acc.amount > max)
     throw new Error("unexpected payment terms (nothing charged): " + JSON.stringify(acc));
+  // Strict accepted block in the enclave's own format: accepted by the direct enclave AND by the gateway, so the
+  // very same header can be re-sent to either without re-signing.
+  const accepted = { scheme: "exact", network: "eip155:8453", amount: String(acc.amount), asset: lower(acc.asset), payTo: lower(acc.payTo),
+    maxTimeoutSeconds: Number(acc.maxTimeoutSeconds || 300), extra: (acc.extra && typeof acc.extra === "object") ? acc.extra : { name: "USD Coin", version: "2" } };
+  // --- 2) sign ONCE ---
   const vb = Math.floor(Date.now() / 1000) + 240, nonce = rand32();
-  const auth = { from: o.feePayer.address, to: acc.payTo, value: acc.amount, validAfter: "0", validBefore: String(vb), nonce };
+  const auth = { from: o.feePayer.address, to: accepted.payTo, value: accepted.amount, validAfter: "0", validBefore: String(vb), nonce };
   const domain = { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC_BASE };
   const TWA = [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }];
   let signature: string;
@@ -112,17 +138,23 @@ export async function qedfyPaidCall(body: string, o: { feePayer: FeePayer; maxPr
     const EIP712Domain = [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }];
     signature = await o.feePayer.request({ method: "eth_signTypedData_v4", params: [o.feePayer.address, JSON.stringify({ domain, types: { EIP712Domain, TransferWithAuthorization: TWA }, primaryType: "TransferWithAuthorization", message: auth })] });
   }
-  const pay = b64(JSON.stringify({ x402Version: 2, accepted: acc, payload: { signature, authorization: auth }, extensions: { "payment-identifier": { info: { id: "guard-" + rand32().slice(2, 26) } } } }));
-  const t0 = Date.now(); let st = 0, text = "";
+  const pay = b64(JSON.stringify({ x402Version: 2, accepted, payload: { signature, authorization: auth }, extensions: { "payment-identifier": { info: { id: "guard-" + rand32().slice(2, 26) } } } }));
+  // --- 3) deliver the SAME header until a final answer (202 = settling; 502/503/504/network = re-send, never re-sign) ---
+  const t0 = Date.now(), limit = (o.waitSec ?? 90) * 1000;
+  let st = 0, text = "", lastErr: unknown, switched = false;
   for (;;) {
-    const r = await f(url, { method: "POST", headers: { "content-type": "application/json", "payment-signature": pay }, body });
-    st = r.status; text = await r.text();
-    if (st !== 202 || Date.now() - t0 > (o.waitSec ?? 90) * 1000) break;
-    await new Promise((x) => setTimeout(x, 5000));
+    let r: Response | undefined;
+    try { r = await f(url, { method: "POST", headers: { "content-type": "application/json", "payment-signature": pay }, body }); st = r.status; text = await r.text(); lastErr = undefined; }
+    catch (e) { lastErr = e; st = 0; text = String(e); }
+    const transient = st === 0 || isTransient(st);
+    if (transient && fb && !switched && url !== fb + "/v1/call") { url = fb + "/v1/call"; switched = true; continue; }   // same header → direct enclave
+    if ((st === 202 || transient) && Date.now() - t0 <= limit) { await new Promise((x) => setTimeout(x, 5000)); continue; }
+    break;
   }
-  if (st !== 200) throw new Error("no receipt (" + st + "): " + text.slice(0, 200));
+  if (st === 0) throw new Error("no receipt (network, payment signed once, NOT re-signed): " + String(lastErr).slice(0, 200));
+  if (st !== 200) throw new Error("no receipt (" + st + ", payment signed once, NOT re-signed): " + text.slice(0, 200));
   const d = JSON.parse(text);
-  const v: VerifyResult = await verifyReceipt({ receipt_hex: d.m4call01, request: body, result: d.result }, { trustedKeys: o.trustedKeys ?? QEDFY_NODE_KEYS, expectedAmountAtoms: +acc.amount, expectedPayer: o.feePayer.address });
+  const v: VerifyResult = await verifyReceipt({ receipt_hex: d.m4call01, request: body, result: d.result }, { trustedKeys: o.trustedKeys ?? QEDFY_NODE_KEYS, expectedAmountAtoms: +accepted.amount, expectedPayer: o.feePayer.address });
   if (!v.valid) throw new Error("receipt check failed: " + v.reasons.join("; "));
   return { verdict: v.verdict!, receiptHex: d.m4call01 as string, receiptSha256: v.receiptSha256!, tx: v.fields!.tx, result: d.result as unknown };
 }
@@ -245,8 +277,15 @@ export interface Fetch428Options {
   maxPaidCalls?: number;
   /** Override the node base URL; otherwise taken from the challenge's node_url. Payment only settles if the node asks to be paid at QEDFY_SAFE. */
   nodeUrl?: string;
-  /** Transparent fallback endpoint (direct K8-r2) if the primary (gateway) cannot be reached. Never used on BLOCK. */
+  /** Direct-enclave fallback if the primary (gateway) fails with 502/503/504 or a network error. Before signing it asks
+   * for a fresh offer; after signing it re-sends the SAME payment-signature (never signs a second time). Never used on BLOCK. */
   fallbackUrl?: string;
+  /** Rebuild the QEDFY request from YOUR OWN order before paying (recommended). The client pays only if
+   * sha256(canonical(expectedRequest(order))) equals the challenge's expected_req_sha256 — a receiver cannot make
+   * you pay for a different request. */
+  expectedRequest?: (order: unknown) => object | string;
+  /** Your order for expectedRequest. Default: JSON.parse(init.body) when the body is a string. */
+  order?: unknown;
   /** Keys the receipt must be signed by. Default: QEDFY_NODE_KEYS. The challenge's own trusted_keys are NOT trusted automatically. */
   trustedKeys?: readonly string[];
   fetch?: typeof fetch;
@@ -272,17 +311,24 @@ export async function fetchWithQedfy428(input: string | URL | Request, init: Req
   let ch: any; try { ch = JSON.parse(chJson); } catch { throw new Error("X-QEDFY-Challenge is not JSON"); }
   const body = ch.canonical_request;
   if (typeof body !== "string") throw new Error("challenge has no canonical_request; nothing safe to pay for");
+  // integrity of the challenge itself
+  if (ch.expected_req_sha256 !== undefined && (await sha256Hex(body)) !== String(ch.expected_req_sha256).toLowerCase())
+    throw new Error("challenge canonical_request does not hash to expected_req_sha256; nothing paid");
+  // bind to the caller's OWN order (0.1.6)
+  if (opts.expectedRequest) {
+    let order = opts.order;
+    if (order === undefined && typeof init?.body === "string") { try { order = JSON.parse(init.body); } catch { /* left undefined */ } }
+    if (order === undefined) throw new Error("expectedRequest set but no order to rebuild from (pass opts.order); nothing paid");
+    const er = opts.expectedRequest(order), mine = typeof er === "string" ? er : canonical(er);
+    if (typeof ch.expected_req_sha256 !== "string" || (await sha256Hex(mine)) !== ch.expected_req_sha256.toLowerCase())
+      throw new Error("challenge does not match the request rebuilt from your own order; nothing paid");
+  }
   const max = opts.maxPaidCalls ?? 4, used = (_budget.get(opts) ?? 0) + 1;
   if (used > max) throw new Error("paid-check budget reached (" + max + ")");
   _budget.set(opts, used);
   const nodeBase = (opts.nodeUrl ?? String(ch.node_url || "")).replace(/\/v1\/call$/, "");
-  const call = (u?: string) => qedfyPaidCall(body, { feePayer: opts.feePayer, maxPriceAtoms: opts.maxPriceAtoms, nodeUrl: u, trustedKeys: opts.trustedKeys, fetch: opts.fetch, waitSec: opts.waitSec });
-  let paid: PaidCallResult;
-  try { paid = await call(nodeBase || undefined); }
-  catch (e) {
-    if (!opts.fallbackUrl) throw e;
-    paid = await call(opts.fallbackUrl.replace(/\/v1\/call$/, "").replace(/\/$/, ""));  // transparent fallback to the direct enclave
-  }
+  // ONE paid call. The fallback (direct enclave) is used inside qedfyPaidCall with the SAME signed payment.
+  const paid: PaidCallResult = await qedfyPaidCall(body, { feePayer: opts.feePayer, maxPriceAtoms: opts.maxPriceAtoms, nodeUrl: nodeBase || undefined, fallbackUrl: opts.fallbackUrl, trustedKeys: opts.trustedKeys, fetch: opts.fetch, waitSec: opts.waitSec });
   opts.onReceipt?.(paid);
   const required = (ch.required_verdict ?? "ALLOW") as Verdict;
   if (paid.verdict !== required)
@@ -294,7 +340,7 @@ export async function fetchWithQedfy428(input: string | URL | Request, init: Req
 
 /** Resolve the node endpoint. QEDFY_NODE wins (explicit). Else, if QEDFY_GATEWAY is set, use it with the
  * direct enclave as transparent fallback. Else the direct enclave. Lets a published package talk to
- * https://api.qedfy.com and fall back to K8-r2 across a DNS switch, with zero change to the default. */
+ * https://api.qedfy.com and fall back to the direct enclave, with zero change to the default. */
 export function resolveNode(): { url: string; fallbackUrl?: string } {
   const env = (k: string): string | undefined => (globalThis as any)?.process?.env?.[k];
   const explicit = env("QEDFY_NODE");

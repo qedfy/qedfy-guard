@@ -1,10 +1,11 @@
-/** Shared non-custodial payout-guard engine used by the framework adapters. $0 preflight → one paid K8-r2 check →
+/** Shared non-custodial payout-guard engine used by the framework adapters. $0 preflight → one paid QEDFY check →
  * execute() only on ALLOW; Minimal Repair (max_safe_payout, no auto-splitting) on BLOCK. Honest: no hidden steps. */
 import { type FeePayer } from "../index.js";
 /** Shared configuration for framework payout-guard adapters (fee-payer wallet, node endpoint, trusted keys). */
 export interface QedfyGuardConfig {
     feePayer: FeePayer;
     nodeUrl?: string;
+    fallbackUrl?: string;
     trustedKeys?: readonly string[];
     referrer?: string;
     maxPriceAtoms?: number;
