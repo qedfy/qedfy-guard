@@ -1,6 +1,6 @@
 # @qedfy/guard
 
-[![npm](https://img.shields.io/npm/v/@qedfy/guard)](https://www.npmjs.com/package/@qedfy/guard) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/qedfy-guard)
+[![npm](https://img.shields.io/npm/v/@qedfy/guard)](https://www.npmjs.com/package/@qedfy/guard) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/qedfy-guard) [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/qedfy/qedfy-guard/badge)](https://scorecard.dev/viewer/?uri=github.com/qedfy/qedfy-guard)
 
 Pre-sign guard for AI-agent wallets on Base. A USDC outflow gets a signed QEDFY **ALLOW** before it is signed or sent; on **BLOCK** the transaction never reaches the signer. Fail-closed.
 
