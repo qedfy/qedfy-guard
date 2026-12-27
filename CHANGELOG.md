@@ -3,6 +3,7 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/). Releases are published to npm (@qedfy/guard) and JSR from version tags by GitHub Actions with OIDC provenance.
 
 ## Unreleased
+- test: property-based fuzz tests with fast-check (thousands of random and adversarial inputs per CI run; fail-closed invariants)
 - ci: CodeQL (SAST), Dependabot, pin all actions by SHA, least-privilege token
 - ci(scorecard): pin scorecard-action v2.5.0 by SHA (image moved to ghcr.io), allow manual run
 - docs: FAQ, API reference and troubleshooting for agents and developers; star call-out in README
