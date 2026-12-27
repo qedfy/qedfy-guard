@@ -2,6 +2,8 @@
 
 [![npm](https://img.shields.io/npm/v/@qedfy/guard)](https://www.npmjs.com/package/@qedfy/guard) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/qedfy-guard) [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/qedfy/qedfy-guard/badge)](https://scorecard.dev/viewer/?uri=github.com/qedfy/qedfy-guard)
 
+⭐ **If QEDFY is useful to you, please star this repository** — it helps other agent builders find it. Try a receipt check in your browser: https://qedfy.com/verify.html
+
 Pre-sign guard for AI-agent wallets on Base. A USDC outflow gets a signed QEDFY **ALLOW** before it is signed or sent; on **BLOCK** the transaction never reaches the signer. Fail-closed.
 
 ```bash
@@ -48,3 +50,10 @@ On `428 Precondition Required` it checks that `canonical_request` hashes to `exp
 Not in this version: simulation of arbitrary contract calls, Solana (planned). The guard protects honest code from mistakes and prompt injection; an agent with direct key access can bypass any client-side wrapper (on-chain enforcement is planned, requires audit).
 
 https://qedfy.com · Terms: https://qedfy.com/terms.html · MIT
+
+## Documentation
+
+- [FAQ](docs/FAQ.md) — what QEDFY checks, price, verdicts, receipts, “signed once, never twice”
+- [API reference](docs/API.md) — every exported function, type and option
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — every error message and what to do
+- Spec for agents: https://qedfy.com/llms-full.txt · OpenAPI: https://qedfy.com/openapi.json
