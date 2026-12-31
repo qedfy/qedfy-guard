@@ -101,6 +101,8 @@ export interface PaidCallResult {
     tx: string;
     result: unknown;
 }
+/** Offer (unsigned) attempts on a transient answer; nothing is signed or charged before the offer is read. */
+export declare const OFFER_ATTEMPTS = 3;
 /**
  * One paid QEDFY call over x402 v2 (exact, EIP-3009 USDC on Base). Returns the verified receipt.
  * Never signs twice: the EIP-3009 authorization is signed ONCE. After signing, a network error or 502/503/504
@@ -116,6 +118,8 @@ export declare function qedfyPaidCall(body: string, o: {
     trustedKeys?: readonly string[];
     fetch?: typeof fetch;
     waitSec?: number;
+    offerAttempts?: number;
+    offerRetryCapMs?: number;
 }): Promise<PaidCallResult>;
 /**
  * createQedfyTransport: returns an EIP-1193 provider. Read-only calls pass through untouched.

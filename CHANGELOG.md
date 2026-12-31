@@ -3,6 +3,12 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/). Releases are published to npm (@qedfy/guard) and JSR from version tags by GitHub Actions with OIDC provenance.
 
 ## Unreleased
+
+## 0.1.7 — 2027-01-01
+- Offer retry before signing: a transient answer to the unsigned 402 request (network error, 502/503/504 such as `{"charged":false,"retryable":true}`) is asked again up to `OFFER_ATTEMPTS = 3`, honouring Retry-After (capped at 5 s); after signing the behaviour is unchanged (same payment-signature, never re-signed)
+- `@qedfy/guard/shield`: golden-vault reference modules shipped byte-for-byte — `ManagedWalletSigner` (no raw key), strict x402 offer check before any signer call (`/v1/call` only on https://api.qedfy.com), `legacyV1MaxValueHint` (maxValue >= 250000n), offline M4CALL01 codec, finalized-block RPC quorum
+- Opt-in runtime preload `@qedfy/guard/preload` and `qedfy-run`: K07 call-URL rule and, with `QEDFY_GUARD=strict`, refusal of mutating JSON-RPC that the guard did not decide (no .pth, no postinstall)
+- test: guard017.test.mjs (12 acceptance tests; 5 of them fail on 0.1.6 by design)
 - test: property-based fuzz tests with fast-check (thousands of random and adversarial inputs per CI run; fail-closed invariants)
 - ci: CodeQL (SAST), Dependabot, pin all actions by SHA, least-privilege token
 - ci(scorecard): pin scorecard-action v2.5.0 by SHA (image moved to ghcr.io), allow manual run

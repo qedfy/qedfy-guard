@@ -1,6 +1,6 @@
 {
   "name": "@qedfy/guard",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "exports": "./src/index.ts",
   "exclude": [
     "test",
@@ -8,7 +8,10 @@
     "node_modules",
     "tsconfig*.json",
     ".github",
-    "package-lock.json"
+    "package-lock.json",
+    "shield",
+    "preload",
+    "bin"
   ],
   "imports": {
     "@qedfy/verify": "jsr:@qedfy/verify@^0.1.1"

@@ -57,3 +57,34 @@ https://qedfy.com · Terms: https://qedfy.com/terms.html · MIT
 - [API reference](docs/API.md) — every exported function, type and option
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — every error message and what to do
 - Spec for agents: https://qedfy.com/llms-full.txt · OpenAPI: https://qedfy.com/openapi.json
+
+## 0.1.7
+
+**Retrying the offer when it is safe.** The guard first asks for the unsigned 402 offer, and nothing is signed or charged at that point. If that request fails with a transient error (a network error, or 502/503/504 such as `{"charged":false,"retryable":true}`), the guard asks again, up to `OFFER_ATTEMPTS = 3` times, and waits for `Retry-After` between attempts. The wait is capped at 5 s. Once the payment has been signed, nothing changes from 0.1.6: the same `payment-signature` is re-sent and the payment is never signed a second time.
+
+**`@qedfy/guard/shield`** contains the reference modules from the QEDFY golden vault, shipped byte for byte. The SHA-256 of each file is listed in `shield/VAULT.sha256`. Node 20 or later is required.
+- `ManagedWalletSigner` is the base class for wallets whose key stays with the provider (CDP, Privy, Turnkey, Crossmint). If the signer object carries a raw key such as `privateKey`, `mnemonic` or `seed`, it is refused.
+- `authorizeX402Payment` / `checkOffer` check the whole offer before the signer is called: `payTo`, `asset`, `network`, `amount` and `resource`. `/v1/call` is accepted only as `https://api.qedfy.com/v1/call`.
+- `legacyV1MaxValueHint` helps old x402 v1 clients, which cap the price with `maxValue`. It returns ok only for `maxValue >= 250000n`.
+- `queryFinalizedQuorum` reads the finalized block from several RPC nodes and accepts the answer only when two independent operators agree. Each host gets one vote, and a node that hangs is cut off by a deadline.
+
+```js
+import { ManagedWalletSigner, authorizeX402Payment } from "@qedfy/guard/shield";
+class MySigner extends ManagedWalletSigner { async getAddress() { /* wallet SDK */ } async signTypedData(td) { /* wallet SDK */ } }
+```
+
+**Runtime preload (opt-in).** The preload is never installed implicitly: no `.pth` file and no postinstall script. You switch it on yourself:
+
+```sh
+NODE_OPTIONS="--import @qedfy/guard/preload" node agent.js
+npx qedfy-run node agent.js            # the same, from any directory
+```
+
+The preload wraps `fetch` once and enforces two rules:
+- A `/v1/call` request to any `qedfy.com` host must go exactly to `https://api.qedfy.com/v1/call`.
+- Mutating JSON-RPC calls are checked: `eth_sendRawTransaction`, `eth_sendTransaction`, `eth_sendBundle`, private-transaction methods, and Solana `sendTransaction`/`sendBundle`. What happens depends on `QEDFY_GUARD`:
+  - `strict` refuses any such call unless `withQedfyGuard` / `createQedfyTransport` made the decision to send it.
+  - `audit` (the default) lets the call through and writes one JSON line to stderr.
+  - `off` turns this rule off.
+
+The preload covers fetch-based clients (the viem http transport, undici). It does not sign anything and does not sponsor gas.

@@ -97,6 +97,15 @@ export interface PaidCallResult { verdict: Verdict; receiptHex: string; receiptS
 /** HTTP statuses after which a SIGNED payment is re-sent (same signature, same nonce) instead of re-signed. */
 const TRANSIENT = new Set([502, 503, 504]);
 const isTransient = (st: number) => TRANSIENT.has(st);
+/** Offer (unsigned) attempts on a transient answer; nothing is signed or charged before the offer is read. */
+export const OFFER_ATTEMPTS = 3;
+const OFFER_RETRY_MS = 1000, OFFER_RETRY_CAP_MS = 5000;
+// Opt-in runtime preload (@qedfy/guard/preload) registers an AsyncLocalStorage here; a send the guard has decided on
+// runs inside it, so QEDFY_GUARD=strict can refuse every OTHER mutating JSON-RPC call. Without the preload: no-op.
+const approved = <T>(fn: () => Promise<T>): Promise<T> => {
+  const als = (globalThis as any)[Symbol.for("qedfy.guard.approved")];
+  return als && typeof als.run === "function" ? als.run(true, fn) : fn();
+};
 const base = (u: string) => u.replace(/\/v1\/call$/, "").replace(/\/$/, "");
 
 /**
@@ -106,13 +115,24 @@ const base = (u: string) => u.replace(/\/v1\/call$/, "").replace(/\/$/, "");
  * (the direct enclave) if given. A USDC nonce settles at most once, so a retry can never charge twice.
  * Before signing (the 402 offer) the client may freely ask `fallbackUrl` for a fresh offer.
  */
-export async function qedfyPaidCall(body: string, o: { feePayer: FeePayer; maxPriceAtoms?: number; nodeUrl?: string; fallbackUrl?: string; trustedKeys?: readonly string[]; fetch?: typeof fetch; waitSec?: number }): Promise<PaidCallResult> {
+export async function qedfyPaidCall(body: string, o: { feePayer: FeePayer; maxPriceAtoms?: number; nodeUrl?: string; fallbackUrl?: string; trustedKeys?: readonly string[]; fetch?: typeof fetch; waitSec?: number; offerAttempts?: number; offerRetryCapMs?: number }): Promise<PaidCallResult> {
   const f = o.fetch ?? fetch, max = o.maxPriceAtoms ?? DEFAULT_MAX_PRICE_ATOMS;
   const primary = base(o.nodeUrl ?? QEDFY_NODE_URL), fb = o.fallbackUrl ? base(o.fallbackUrl) : undefined;
   let url = primary + "/v1/call";
   // --- 1) offer (nothing signed yet: switching endpoint is free) ---
   let r1: Response | undefined, e1: unknown;
-  try { r1 = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body }); } catch (e) { e1 = e; }
+  // 0.1.7: before signing nothing can be charged, so a transient answer (network error, 502/503/504 — e.g. the gateway's
+  // {"charged":false,"retryable":true}) is simply asked again: up to OFFER_ATTEMPTS, waiting Retry-After (capped).
+  const offerAttempts = Math.max(1, o.offerAttempts ?? OFFER_ATTEMPTS);
+  for (let i = 1; ; i++) {
+    r1 = undefined; e1 = undefined;
+    try { r1 = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body }); } catch (e) { e1 = e; }
+    if (r1 && !isTransient(r1.status)) break;
+    if (i >= offerAttempts || (fb && fb !== primary)) break;
+    const ra = Number(r1?.headers.get("retry-after"));
+    if (r1) { try { await r1.body?.cancel(); } catch { /* nothing to free */ } }
+    await new Promise((x) => setTimeout(x, Math.min(Number.isFinite(ra) && ra > 0 ? ra * 1000 : OFFER_RETRY_MS, o.offerRetryCapMs ?? OFFER_RETRY_CAP_MS)));
+  }
   if (fb && fb !== primary && (!r1 || isTransient(r1.status))) {
     url = fb + "/v1/call";
     r1 = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body });
@@ -175,15 +195,16 @@ export function createQedfyTransport(opts: GuardOptions): Eip1193 {
     async request(args) {
       if (RAW.has(args.method) && (opts.unknown ?? "block") === "block")
         decide({ decision: "DO_NOT_EXECUTE", reason: "raw signed transaction cannot be checked before signing; send through eth_sendTransaction or set unknown: 'allow'" });
+      if (RAW.has(args.method)) return approved(() => opts.provider.request(args));   // unknown: "allow" — the operator's explicit policy
       if (!SEND.has(args.method)) return opts.provider.request(args);
       const tx = (Array.isArray(args.params) ? args.params[0] : args.params) as any;
       const out = decodeOutflow(tx ?? {});
       if (out === null) {
         if ((opts.unknown ?? "block") === "block") decide({ decision: "DO_NOT_EXECUTE", reason: "transaction not readable as a USDC outflow (unknown: block)" });
         opts.onDecision?.({ decision: "NOT_REQUIRED", reason: "unknown transaction allowed by policy" });
-        return opts.provider.request(args);
+        return approved(() => opts.provider.request(args));
       }
-      if (out === 0n || out <= above) { opts.onDecision?.({ decision: "NOT_REQUIRED", reason: out === 0n ? "no USDC outflow" : "below payoutsAboveAtoms", outflowAtoms: String(out) }); return opts.provider.request(args); }
+      if (out === 0n || out <= above) { opts.onDecision?.({ decision: "NOT_REQUIRED", reason: out === 0n ? "no USDC outflow" : "below payoutsAboveAtoms", outflowAtoms: String(out) }); return approved(() => opts.provider.request(args)); }
       let reserve: bigint;
       try { reserve = await reserveOf(tx.from); } catch (e) { decide({ decision: "DO_NOT_EXECUTE", reason: "reserve unreadable: " + (e as Error).message }); throw e; }
       const base = { outflowAtoms: String(out), reserveAtoms: String(reserve), maxSafePayoutAtoms: String(maxSafePayout(reserve, floor)) };
@@ -194,7 +215,7 @@ export function createQedfyTransport(opts: GuardOptions): Eip1193 {
       const d: GuardDecision = { decision: r.verdict === "ALLOW" ? "EXECUTE" : "DO_NOT_EXECUTE", reason: "QEDFY " + r.verdict, verdict: r.verdict, receipt: { hex: r.receiptHex, sha256: r.receiptSha256, tx: r.tx }, result: r.result, ...base };
       if (r.verdict !== "ALLOW") d.recovery = { maxSafePayoutAtoms: base.maxSafePayoutAtoms, note: "largest payout that keeps the floor; client-computed, no auto-splitting — re-check with this amount for a signed ALLOW" };
       decide(d);
-      return opts.provider.request(args);
+      return approved(() => opts.provider.request(args));
     },
   };
 }

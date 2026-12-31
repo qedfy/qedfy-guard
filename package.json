@@ -1,6 +1,6 @@
 {
   "name": "@qedfy/guard",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Pre-sign guard for AI-agent wallets: a USDC outflow on Base gets a signed QEDFY ALLOW before it is signed or sent (x402, 0.25 USDC from a separate fee-payer wallet). EIP-1193 / viem custom transport. Fail-closed.",
   "license": "MIT",
   "type": "module",
@@ -12,11 +12,20 @@
       "types": "./dist/esm/index.d.ts",
       "import": "./dist/esm/index.js",
       "require": "./dist/cjs/index.js"
-    }
+    },
+    "./shield": {
+      "types": "./shield/index.d.ts",
+      "import": "./shield/index.mjs"
+    },
+    "./preload": "./preload/index.mjs",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "src",
+    "shield",
+    "preload",
+    "bin",
     "README.md",
     "LICENSE"
   ],
@@ -24,16 +33,21 @@
     "node": ">=20"
   },
   "keywords": [
-    "qedfy",
-    "x402",
-    "viem",
-    "eip-1193",
     "ai-agents",
-    "treasury",
-    "safe",
-    "usdc",
     "base",
-    "guard"
+    "cdp",
+    "eip-1193",
+    "guard",
+    "managed-signer",
+    "privy",
+    "qedfy",
+    "rpc-quorum",
+    "safe",
+    "treasury",
+    "turnkey",
+    "usdc",
+    "viem",
+    "x402"
   ],
   "homepage": "https://qedfy.com/pay.html",
   "repository": {
@@ -58,5 +72,8 @@
   "author": "QEDFY <402@qedfy.com>",
   "dependencies": {
     "@qedfy/verify": "^0.1.4"
+  },
+  "bin": {
+    "qedfy-run": "bin/qedfy-run.mjs"
   }
 }
