@@ -1,6 +1,6 @@
 {
   "name": "@qedfy/guard",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Pre-sign guard for AI-agent wallets: a USDC outflow on Base gets a signed QEDFY ALLOW before it is signed or sent (x402, 0.25 USDC from a separate fee-payer wallet). EIP-1193 / viem custom transport. Fail-closed.",
   "license": "MIT",
   "type": "module",
@@ -18,7 +18,15 @@
       "import": "./shield/index.mjs"
     },
     "./preload": "./preload/index.mjs",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./ows-policy": {
+      "types": "./ows-policy/index.d.ts",
+      "import": "./ows-policy/index.mjs"
+    },
+    "./chameleon": {
+      "types": "./chameleon/index.d.ts",
+      "import": "./chameleon/index.mjs"
+    }
   },
   "files": [
     "dist",
@@ -26,6 +34,8 @@
     "shield",
     "preload",
     "bin",
+    "chameleon",
+    "ows-policy",
     "README.md",
     "LICENSE"
   ],
@@ -47,7 +57,13 @@
     "turnkey",
     "usdc",
     "viem",
-    "x402"
+    "x402",
+    "open-wallet-standard",
+    "ows",
+    "rpc-shield",
+    "solana-memo",
+    "erc-4337",
+    "token-2022"
   ],
   "homepage": "https://qedfy.com/pay.html",
   "repository": {
@@ -75,6 +91,8 @@
   },
   "bin": {
     "qedfy-run": "bin/qedfy-run.mjs",
-    "qedfy-init-rules": "bin/qedfy-init-rules.mjs"
+    "qedfy-init-rules": "bin/qedfy-init-rules.mjs",
+    "qedfy-ows-policy": "bin/qedfy-ows-policy.mjs",
+    "qedfy-rpc-shield": "bin/qedfy-rpc-shield.mjs"
   }
 }

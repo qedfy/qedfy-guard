@@ -98,3 +98,9 @@ The preload wraps `fetch` once and enforces two rules:
   - `off` turns this rule off.
 
 The preload covers fetch-based clients (the viem http transport, undici). It does not sign anything and does not sponsor gas.
+
+## Unified Interception Mesh (0.1.9)
+
+- **Open Wallet Standard Policy (`@qedfy/guard/ows-policy` / `npx -p @qedfy/guard qedfy-ows-policy`)**: `stdin -> stdout` pre-sign filter for Base USDC and Solana Token-2022.
+- **Loopback RPC Shield (`npx -p @qedfy/guard qedfy-rpc-shield`)**: drop-in `127.0.0.1:8545` `BASE_RPC_URL` replacement with free multi-RPC read quorum and mandatory `X-QEDFY-Receipt` (`POST https://api.qedfy.com/v1/call`) on write methods.
+- **Chameleon Mode 1 & Solana Memo (`@qedfy/guard/chameleon`)**: `buildChameleonEip3009` (`nonce = sha256(M4CALL01)`) and `buildSolanaMemoInstruction` (`qedfy:m4call01:<sha256_prefix>`).

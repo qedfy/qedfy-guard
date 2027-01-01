@@ -1,6 +1,6 @@
 {
   "name": "@qedfy/guard",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "exports": "./src/index.ts",
   "exclude": [
     "test",
@@ -11,7 +11,9 @@
     "package-lock.json",
     "shield",
     "preload",
-    "bin"
+    "bin",
+    "ows-policy",
+    "chameleon"
   ],
   "imports": {
     "@qedfy/verify": "jsr:@qedfy/verify@^0.1.1"
