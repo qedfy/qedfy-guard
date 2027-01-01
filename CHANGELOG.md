@@ -4,6 +4,10 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
 
 ## Unreleased
 
+## 0.1.8 — 2027-01-01
+- `qedfy-init-rules`: opt-in rule for AI coding editors (Cursor `.cursor/rules/qedfy-treasury.mdc`, Claude Code `CLAUDE.md`, `AGENTS.md`, Windsurf `.windsurfrules`): dry run by default, `--write` adds a marked block without touching your own text, `--remove` restores the files exactly; foreign files and symlinks are never touched; no network
+- test: init-rules.test.mjs (9 tests)
+
 ## 0.1.7 — 2027-01-01
 - Offer retry before signing: a transient answer to the unsigned 402 request (network error, 502/503/504 such as `{"charged":false,"retryable":true}`) is asked again up to `OFFER_ATTEMPTS = 3`, honouring Retry-After (capped at 5 s); after signing the behaviour is unchanged (same payment-signature, never re-signed)
 - `@qedfy/guard/shield`: golden-vault reference modules shipped byte-for-byte — `ManagedWalletSigner` (no raw key), strict x402 offer check before any signer call (`/v1/call` only on https://api.qedfy.com), `legacyV1MaxValueHint` (maxValue >= 250000n), offline M4CALL01 codec, finalized-block RPC quorum

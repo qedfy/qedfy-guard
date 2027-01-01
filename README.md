@@ -32,6 +32,16 @@ const wallet = createWalletClient({ chain: base, transport: custom(createQedfyTr
 - Receipts chain automatically (`prev_receipt_sha256`). `onDecision` gives an audit trail.
 - On BLOCK: `QedfyBlockedError` with `maxSafePayoutAtoms` (client-computed).
 
+## Rules for AI coding editors (`qedfy-init-rules`)
+
+```bash
+npx -p @qedfy/guard qedfy-init-rules            # dry run: shows the files and the rule text, writes nothing
+npx -p @qedfy/guard qedfy-init-rules --write    # adds the rule; your own text in CLAUDE.md / AGENTS.md is kept
+npx -p @qedfy/guard qedfy-init-rules --remove   # removes exactly what --write added
+```
+
+Adds an opt-in rule for Cursor (`.cursor/rules/qedfy-treasury.mdc`, agent-requested), Claude Code (`CLAUDE.md`), `AGENTS.md` and Windsurf (`.windsurfrules`): when code sends or approves USDC on Base from an agent or treasury wallet, wrap the provider with this guard, ask before adding the paid check (0.25 USDC per check), act only on a verified ALLOW and fail closed. `--only cursor,claude,agents,windsurf` limits the targets. No network, no telemetry; files it did not write and symlinks are never touched.
+
 ## Passing an HTTP 428 door (`fetchWithQedfy428`)
 
 ```js

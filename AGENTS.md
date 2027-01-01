@@ -1,8 +1,10 @@
 # @qedfy/guard — instructions for coding agents
 
-Install (pick one; the npmjs.com package is not published yet):
+Install (pick one):
+- `npm i @qedfy/guard` (npm, provenance)
 - `npx jsr add @qedfy/guard`
-- `npm install github:qedfy/qedfy-guard`
+
+Editor rules for this project: `npx -p @qedfy/guard qedfy-init-rules --write` (opt-in; `--remove` undoes it).
 
 Use it when code sends USDC on Base from a wallet an agent controls. Wrap the provider before signing:
 
